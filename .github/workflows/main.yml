@@ -33,7 +33,6 @@ jobs:
     - name: Configure ZRAM with LZO and LZ4 Support
       run: |
         # 针对 Linux 3.18 内核，添加 ZRAM 及 LZO/LZ4 支持
-        # 参考: drivers/block/zram/Kconfig 和 crypto/Kconfig
         CONFIG_FILE="arch/arm64/configs/m1721_defconfig"
         
         # 1. 启用 ZRAM 基础功能
@@ -53,7 +52,7 @@ jobs:
         # 4. 启用 ZRAM 的 LZ4 后端支持 (旧版内核的关键选项)
         echo "CONFIG_ZRAM_LZ4_COMPRESS=y" >> $CONFIG_FILE
 
-        # 5. 设置 LZ4 为 ZRAM 默认压缩算法 (可选，也可在运行时通过 sysfs 切换)
+        # 5. 设置 LZ4 为 ZRAM 默认压缩算法
         echo "CONFIG_ZRAM_DEF_COMP_LZ4=y" >> $CONFIG_FILE
         echo 'CONFIG_ZRAM_DEF_COMP="lz4"' >> $CONFIG_FILE
 
@@ -91,7 +90,7 @@ jobs:
         name: kernel-Image
         path: arch/arm64/boot/Image.gz-dtb
 
-        name: Package Flashable Zip with AnyKernel3
+    - name: Package Flashable Zip with AnyKernel3
       run: |
         # 1. 克隆 AnyKernel3 模板
         git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git -b master ak3-template
@@ -103,7 +102,6 @@ jobs:
         
         # 3. 修改 anykernel.sh 配置（针对 M1721）
         # 魅族 m1721 的 boot 分区路径通常为 /dev/block/bootdevice/by-name/boot
-        # 若不确定，可保持 BLOCK=auto 让脚本自动探测（需内核支持）
         sed -i 's/^kernel.string=.*/kernel.string=M1721 Custom OC Kernel by yangliang235/' anykernel.sh
         sed -i 's/^do.devicecheck=.*/do.devicecheck=0/' anykernel.sh  # 关闭设备名校验以防误判
         sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' anykernel.sh

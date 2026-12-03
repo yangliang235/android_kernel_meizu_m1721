@@ -19,17 +19,12 @@ jobs:
 
     - name: Setup Swap to Prevent OOM
       run: |
-        # 先尝试关闭可能存在的 swap，并清理旧文件
         sudo swapoff -a || true
         sudo rm -f /swapfile
-
-        # 使用 dd 创建 4GB 文件，比 fallocate 兼容性更好
         sudo dd if=/dev/zero of=/swapfile bs=1M count=4096
         sudo chmod 600 /swapfile
         sudo mkswap /swapfile
         sudo swapon /swapfile
-
-        # 打印内存信息确认 swap 已挂载
         free -h
 
     - name: Install Dependencies
@@ -114,14 +109,15 @@ jobs:
     - name: Fix Camera ISP Header Path
       working-directory: kernel
       run: |
-        # GCC 9 环境下，msm_cam.h 直接包含 "msm_isp.h" 会导致找不到头文件
-        # 解决方案：在 msm_isp_util.c 顶部提前包含 msm_isp.h
-        ISP_UTIL="drivers/media/platform/msm/camera_v2/isp/msm_isp_util.c"
-        if [ -f "$ISP_UTIL" ]; then
-            sed -i '1i #include "msm_isp.h"' "$ISP_UTIL"
-            echo "已修复 $ISP_UTIL 的头文件包含顺序。"
+        # GCC 9 环境下，直接包含 msm_isp.h 会导致找不到头文件
+        # 修复 include/trace/events/msm_cam.h 中的包含路径，使用相对源码根目录的路径
+        CAM_H="include/trace/events/msm_cam.h"
+        if [ -f "$CAM_H" ]; then
+          # 从 include/trace/events/ 到 drivers/media/platform/msm/camera_v2/isp/ 的相对路径是 ../../../drivers/...
+          sed -i 's|#include "msm_isp.h"|#include "../../../drivers/media/platform/msm/camera_v2/isp/msm_isp.h"|g' "$CAM_H"
+          echo "已修复 $CAM_H 中 msm_isp.h 的包含路径。"
         else
-            echo "WARNING: $ISP_UTIL not found, check path."
+          echo "WARNING: $CAM_H not found."
         fi
 
     - name: Configure Kernel

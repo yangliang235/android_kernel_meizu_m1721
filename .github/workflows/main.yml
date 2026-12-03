@@ -17,6 +17,16 @@ jobs:
       with:
         path: kernel
 
+    - name: Setup Swap to Prevent OOM
+      run: |
+        # GitHub Actions 默认内存约为 7GB，编译 3.18 老内核时多线程极易 OOM
+        # 临时增加 4GB Swap，让编译过程更平稳
+        sudo fallocate -l 4G /swapfile
+        sudo chmod 600 /swapfile
+        sudo mkswap /swapfile
+        sudo swapon /swapfile
+        free -h
+
     - name: Install Dependencies
       run: |
         sudo apt-get update
@@ -27,13 +37,11 @@ jobs:
         GCC9_DIR="${{ github.workspace }}/toolchain/gcc9"
         git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-gnu-9.3.git "$GCC9_DIR"
 
-        # 列出 bin 目录下的实际可执行文件，确认正确前缀
         echo "=== Available gcc binaries in toolchain bin ==="
         ls "$GCC9_DIR/bin" | grep gcc || { echo "ERROR: No gcc binary found"; exit 1; }
 
         echo "$GCC9_DIR/bin" >> $GITHUB_PATH
         echo "ARCH=arm64" >> $GITHUB_ENV
-        # 根据 bin 目录中的实际前缀设置，通常为 aarch64-buildroot-linux-gnu-
         echo "CROSS_COMPILE=aarch64-buildroot-linux-gnu-" >> $GITHUB_ENV
 
         echo "=== Toolchain verification ==="
@@ -77,11 +85,6 @@ jobs:
     - name: Fix DTC yylloc for GCC 9 / Android 3.18
       working-directory: kernel
       run: |
-        # 核心策略：让 dtc-parser.y 包含 %locations，使 Bison 在生成的 dtc-parser.tab.c 中定义 yylloc。
-        # 同时将 dtc-lexer 中的冗余定义改为 extern 声明，避免重复定义。
-        # 参考：Android 3.18 内核的标准修复方式是将 yylloc 标记为 extern。
-
-        # 1. 确保 dtc-parser.y 包含 %locations 指令
         PARSER_Y="scripts/dtc/dtc-parser.y"
         if [ -f "$PARSER_Y" ]; then
           if ! grep -q '^%locations' "$PARSER_Y"; then
@@ -92,7 +95,6 @@ jobs:
           fi
         fi
 
-        # 2. 将 dtc-lexer 中的 YYLTYPE yylloc; 改为 extern 声明
         for f in scripts/dtc/dtc-lexer.l scripts/dtc/dtc-lexer.lex.c_shipped; do
           if [ -f "$f" ]; then
             sed -i 's/^YYLTYPE yylloc;$/extern YYLTYPE yylloc;/' "$f"
@@ -100,8 +102,6 @@ jobs:
           fi
         done
         
-        # 3. 防御性清理：确保 scripts/dtc 下没有其他非 extern 的 yylloc 定义残留
-        #    但不修改 dtc-parser.tab.c（它应由 Bison 生成定义）
         grep -r -l '^YYLTYPE yylloc;$' scripts/dtc/ 2>/dev/null | grep -v 'dtc-parser.tab.c' | xargs -r sed -i 's/^YYLTYPE yylloc;$/extern YYLTYPE yylloc;/g'
 
         echo "DTC yylloc 兼容性补丁已应用完毕。"
@@ -115,10 +115,11 @@ jobs:
     - name: Build Kernel
       working-directory: kernel
       run: |
+        # 开启 ccache 加速（可选），使用 -j2 限制并发防止内存爆炸（Swap 已兜底，但降低一点并发更稳）
         make ARCH=arm64 \
              CROSS_COMPILE=aarch64-buildroot-linux-gnu- \
              REGENERATE_PARSERS=1 \
-             -j$(nproc)
+             -j2
 
     - name: Upload Kernel Image
       uses: actions/upload-artifact@v4

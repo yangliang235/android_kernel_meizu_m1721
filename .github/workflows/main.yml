@@ -19,7 +19,7 @@ jobs:
 
     - name: Setup Swap to Prevent OOM
       run: |
-        # 将 Swap 进一步增加到 10GB，绝对兜底
+        # 将 Swap 增加到 10GB，绝对兜底
         sudo swapoff -a || true
         sudo rm -f /swapfile
         sudo dd if=/dev/zero of=/swapfile bs=1M count=10240
@@ -105,15 +105,21 @@ jobs:
     - name: Fix Camera Header Paths
       working-directory: kernel
       run: |
+        # 1. 修复 include/trace/events/msm_cam.h 中的 msm_isp.h 路径
         CAM_H="include/trace/events/msm_cam.h"
         if [ -f "$CAM_H" ]; then
           sed -i 's|#include "msm_isp.h"|#include "../../../drivers/media/platform/msm/camera_v2/isp/msm_isp.h"|g' "$CAM_H"
         fi
 
+        # 2. 修复 drivers/media/platform/msm/camera_v2/sensor/msm_sensor.h 中的路径
+        # 将 io/ 目录下的头文件引用加上正确的相对路径前缀
         SENSOR_H="drivers/media/platform/msm/camera_v2/sensor/msm_sensor.h"
         if [ -f "$SENSOR_H" ]; then
           sed -i 's|#include "msm_camera_i2c.h"|#include "io/msm_camera_i2c.h"|g' "$SENSOR_H"
+          sed -i 's|#include "msm_camera_dt_util.h"|#include "io/msm_camera_dt_util.h"|g' "$SENSOR_H"
         fi
+        
+        echo "相机驱动头文件路径修复完成。"
 
     - name: Configure Kernel
       working-directory: kernel
@@ -124,7 +130,7 @@ jobs:
     - name: Build Kernel
       working-directory: kernel
       run: |
-        # 终极防御：使用 -j1 强制单线程编译，彻底杜绝并发导致的 OOM
+        # 强制单线程编译，彻底杜绝并发导致的 OOM
         make ARCH=arm64 \
              CROSS_COMPILE=aarch64-buildroot-linux-gnu- \
              REGENERATE_PARSERS=1 \

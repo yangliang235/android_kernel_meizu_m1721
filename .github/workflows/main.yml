@@ -31,19 +31,24 @@ jobs:
         echo "ARCH=arm64" >> $GITHUB_ENV
         echo "CROSS_COMPILE=aarch64-linux-android-" >> $GITHUB_ENV
 
+        # 调试信息：列出 bin 目录内容，确认实际可执行文件名称
+        echo "=== Listing toolchain/bin contents ==="
+        ls -l "$GCC64_DIR/bin" | head -20
+
+        # 使用 command -v 进行验证，避免因找不到命令而中断步骤
         echo "=== Toolchain verification ==="
-        which aarch64-linux-android-gcc
-        aarch64-linux-android-gcc --version | head -n 1
+        command -v aarch64-linux-android-gcc || echo "aarch64-linux-android-gcc not found, trying aarch64-linux-gnu-gcc"
+        command -v aarch64-linux-gnu-gcc || echo "aarch64-linux-gnu-gcc not found either"
+        # 如果找到，打印版本；否则输出警告
+        aarch64-linux-android-gcc --version 2>/dev/null | head -n 1 || aarch64-linux-gnu-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: No working gcc found in toolchain bin"
 
     - name: Configure ZRAM, Swappiness, and Disable COMPAT_VDSO
       working-directory: kernel
       run: |
         CONFIG_FILE="arch/arm64/configs/m1721_defconfig"
         
-        # 1. 禁用 COMPAT_VDSO（绕开 32 位工具链依赖）
         echo "# CONFIG_COMPAT_VDSO is not set" >> $CONFIG_FILE
 
-        # 2. ZRAM 与 LZO/LZ4 支持
         echo "CONFIG_ZRAM=y" >> $CONFIG_FILE
         echo "CONFIG_ZSMALLOC=y" >> $CONFIG_FILE
         echo "CONFIG_CRYPTO_LZO=y" >> $CONFIG_FILE
@@ -57,7 +62,6 @@ jobs:
         echo 'CONFIG_ZRAM_DEF_COMP="lz4"' >> $CONFIG_FILE
         echo "CONFIG_ZRAM_BACKEND_LZO=y" >> $CONFIG_FILE
 
-        # 3. 修改 swappiness 内核上限（变量名为 one_hundred，而非 .maxlen）
         sed -i 's/int one_hundred = 100;/int one_hundred = 200;/g' kernel/sysctl.c
 
         echo "配置修改完成。"

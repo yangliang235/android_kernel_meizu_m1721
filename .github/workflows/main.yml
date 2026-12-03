@@ -123,13 +123,10 @@ jobs:
         TRACE_FILE="drivers/net/ethernet/msm/rndis_ipa_trace.h"
         if [ -f "$TRACE_FILE" ]; then
           echo "修复 $TRACE_FILE"
-          # 1. 直接替换已有的 `#define TRACE_INCLUDE_PATH .` 为正确的相对路径
-          sed -i 's|^#define TRACE_INCLUDE_PATH \.$|#define TRACE_INCLUDE_PATH drivers/net/ethernet/msm|' "$TRACE_FILE"
-          
-          # 2. 如果文件中没有 TRACE_INCLUDE_PATH 定义（保险起见，防止某些文件没有这一行），则在 define_trace.h 前插入
-          if ! grep -q '^#define TRACE_INCLUDE_PATH' "$TRACE_FILE"; then
-            sed -i 's|#include <trace/define_trace.h>|#define TRACE_INCLUDE_PATH drivers/net/ethernet/msm\n#include <trace/define_trace.h>|' "$TRACE_FILE"
-          fi
+          # 直接删除自定义的 TRACE_INCLUDE_PATH，让 define_trace.h 使用默认的当前目录
+          sed -i '/^#define TRACE_INCLUDE_PATH/d' "$TRACE_FILE"
+          # 如果仍有 TRACE_INCLUDE_PATH 的 undef，也一并删掉（通常不需要，但以防万一）
+          sed -i '/^#undef TRACE_INCLUDE_PATH/d' "$TRACE_FILE"
         fi
         echo "网络驱动 trace 头文件路径修复完成。"
 

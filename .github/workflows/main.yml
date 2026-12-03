@@ -19,7 +19,6 @@ jobs:
 
     - name: Setup Swap to Prevent OOM
       run: |
-        # 10GB Swap 绝对兜底，配合单线程编译彻底杜绝 OOM
         sudo swapoff -a || true
         sudo rm -f /swapfile
         sudo dd if=/dev/zero of=/swapfile bs=1M count=10240
@@ -118,21 +117,29 @@ jobs:
         
         echo "相机驱动头文件路径修复完成。"
 
-    - name: Fix Network Trace Header
+    - name: Fix Network & IPA Trace Headers
       working-directory: kernel
       run: |
-        # 将 rndis_ipa_trace.h 复制到标准 trace 头文件目录
+        # 统一将捣乱的 trace 头文件复制到标准位置，并修改源码中的包含路径
+        
+        # 1. 修复 rndis_ipa_trace.h
         mkdir -p include/trace/events
-        cp drivers/net/ethernet/msm/rndis_ipa_trace.h include/trace/events/
-        
-        # 修改原始 rndis_ipa.c 中的包含语句，改为标准路径
-        sed -i 's|#include "rndis_ipa_trace.h"|#include <trace/events/rndis_ipa_trace.h>|' drivers/net/ethernet/msm/rndis_ipa.c
-        
-        # 清理新复制头文件中的 TRACE_INCLUDE_PATH 定义
-        sed -i '/^#define TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
-        sed -i '/^#undef TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
+        if [ -f "drivers/net/ethernet/msm/rndis_ipa_trace.h" ]; then
+          cp drivers/net/ethernet/msm/rndis_ipa_trace.h include/trace/events/
+          sed -i 's|#include "rndis_ipa_trace.h"|#include <trace/events/rndis_ipa_trace.h>|' drivers/net/ethernet/msm/rndis_ipa.c
+          sed -i '/^#define TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
+          sed -i '/^#undef TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
+        fi
 
-        echo "网络驱动 trace 头文件修复完成。"
+        # 2. 修复 ipa_trace.h
+        if [ -f "drivers/platform/msm/ipa/ipa_v2/ipa_trace.h" ]; then
+          cp drivers/platform/msm/ipa/ipa_v2/ipa_trace.h include/trace/events/
+          sed -i 's|#include "ipa_trace.h"|#include <trace/events/ipa_trace.h>|' drivers/platform/msm/ipa/ipa_v2/ipa.c
+          sed -i '/^#define TRACE_INCLUDE_PATH/d' include/trace/events/ipa_trace.h
+          sed -i '/^#undef TRACE_INCLUDE_PATH/d' include/trace/events/ipa_trace.h
+        fi
+
+        echo "网络与IPA驱动 trace 头文件修复完成。"
 
     - name: Configure Kernel
       working-directory: kernel
@@ -143,7 +150,6 @@ jobs:
     - name: Build Kernel
       working-directory: kernel
       run: |
-        # 单线程编译，彻底杜绝 OOM
         make ARCH=arm64 \
              CROSS_COMPILE=aarch64-buildroot-linux-gnu- \
              REGENERATE_PARSERS=1 \

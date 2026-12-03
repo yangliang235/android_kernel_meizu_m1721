@@ -28,13 +28,16 @@ jobs:
         GCC9_DIR="${{ github.workspace }}/toolchain/gcc9"
         git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-gnu-9.3.git "$GCC9_DIR"
 
+        # 验证工具链是否克隆成功，并列出 bin 目录下的 gcc 文件
+        echo "=== Verifying toolchain directory ==="
+        ls -l "$GCC9_DIR/bin" | grep gcc || { echo "ERROR: gcc not found in toolchain bin"; exit 1; }
+
         echo "$GCC9_DIR/bin" >> $GITHUB_PATH
         echo "ARCH=arm64" >> $GITHUB_ENV
-        # LineageOS 工具链前缀为 aarch64-linux-gnu-
+        # LineageOS 9.3 工具链前缀为 aarch64-linux-gnu-
         echo "CROSS_COMPILE=aarch64-linux-gnu-" >> $GITHUB_ENV
 
         echo "=== Toolchain verification ==="
-        ls "$GCC9_DIR/bin" | grep gcc || true
         command -v aarch64-linux-gnu-gcc || echo "aarch64-linux-gnu-gcc not found in PATH"
         aarch64-linux-gnu-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: gcc not executable"
 
@@ -75,27 +78,35 @@ jobs:
       run: |
         echo "请根据实际 GPU 驱动文件修改最高频率档位为 750000000 (750MHz)"
 
-    - name: Fix DTC yylloc Compatibility
+    - name: Fix DTC yylloc for GCC 9
       working-directory: kernel
       run: |
-        # 虽然 GCC 9 默认不启用 -fno-common，但为防止环境差异或预生成文件残留问题，仍进行预防性修复。
-        # 核心思路：将冗余的 YYLTYPE yylloc; 定义改为 extern 声明。
+        # 目标：确保 dtc-parser.y 包含 %locations（从而生成 yylloc 的定义），
+        # 同时将 dtc-lexer 中的冗余定义改为 extern 声明。
         
-        # 1. 修补预生成的 dtc-lexer.lex.c_shipped
-        LEXER_SHIPPED="scripts/dtc/dtc-lexer.lex.c_shipped"
-        if [ -f "$LEXER_SHIPPED" ]; then
-          sed -i 's/\bYYLTYPE yylloc;/extern YYLTYPE yylloc;/g' "$LEXER_SHIPPED"
-          echo "已修复 $LEXER_SHIPPED"
+        # 1. 确保 dtc-parser.y 包含 %locations 指令
+        PARSER_Y="scripts/dtc/dtc-parser.y"
+        if [ -f "$PARSER_Y" ]; then
+          if ! grep -q '^%locations' "$PARSER_Y"; then
+            sed -i '/^%{/i %locations' "$PARSER_Y"
+            echo "已向 $PARSER_Y 添加 %locations"
+          else
+            echo "$PARSER_Y 已包含 %locations"
+          fi
         fi
 
-        # 2. 防御性清理：确保没有其他非 extern 的 yylloc 定义残留
-        grep -r -l '^YYLTYPE yylloc;$' scripts/dtc/ 2>/dev/null | xargs -r sed -i 's/^YYLTYPE yylloc;$/extern YYLTYPE yylloc;/g'
-
-        # 3. 确保 dtc-parser.y 中有 %locations，让 Bison 生成的 parser.tab.h 包含 extern 声明
-        if [ -f scripts/dtc/dtc-parser.y ] && ! grep -q '^%locations' scripts/dtc/dtc-parser.y; then
-          sed -i '/^%{/i %locations' scripts/dtc/dtc-parser.y
-          echo "已向 dtc-parser.y 添加 %locations"
-        fi
+        # 2. 将 dtc-lexer 相关文件中的 YYLTYPE yylloc; 改为 extern 声明
+        LEXER_FILES="scripts/dtc/dtc-lexer.l scripts/dtc/dtc-lexer.lex.c_shipped"
+        for f in $LEXER_FILES; do
+          if [ -f "$f" ]; then
+            sed -i 's/^YYLTYPE yylloc;$/extern YYLTYPE yylloc;/' "$f"
+            echo "已修复 $f"
+          fi
+        done
+        
+        # 3. 防御性清理：确保 scripts/dtc 下没有其他非 extern 的 yylloc 定义残留
+        #    但保留 dtc-parser.tab.c（它应由 Bison 生成定义）
+        grep -r -l '^YYLTYPE yylloc;$' scripts/dtc/ 2>/dev/null | grep -v 'dtc-parser.tab.c' | xargs -r sed -i 's/^YYLTYPE yylloc;$/extern YYLTYPE yylloc;/g'
 
         echo "DTC yylloc 兼容性补丁已应用完毕。"
 
@@ -110,6 +121,7 @@ jobs:
       run: |
         make ARCH=arm64 \
              CROSS_COMPILE=aarch64-linux-gnu- \
+             REGENERATE_PARSERS=1 \
              -j$(nproc)
 
     - name: Upload Kernel Image

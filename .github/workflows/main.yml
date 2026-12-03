@@ -22,20 +22,21 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libwxgtk3.0-gtk3-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev
 
-    - name: Setup GCC 10 Toolchain (krasCGQ linux-gnu-10.x)
+    - name: Setup GCC 10.2 Toolchain (AOSPA prebuilt)
       run: |
-        # krasCGQ 的 linux-gnu-10.x 分支提供 GCC 10.0.0，前缀为 aarch64-linux-gnu-
+        # AOSPA 维护的 GCC 10.2 + binutils 2.35 预编译工具链
         GCC10_DIR="${{ github.workspace }}/toolchain/gcc10"
-        git clone --depth=1 -b linux-gnu-10.x https://github.com/krasCGQ/aarch64-linux-android.git "$GCC10_DIR"
+        git clone --depth=1 https://gerrit.aospa.co/AOSPA/android_prebuilts_gcc_linux-x86_aarch64_aarch64-elf.git "$GCC10_DIR"
 
         echo "$GCC10_DIR/bin" >> $GITHUB_PATH
         echo "ARCH=arm64" >> $GITHUB_ENV
-        echo "CROSS_COMPILE=aarch64-linux-gnu-" >> $GITHUB_ENV
+        # AOSPA 工具链前缀为 aarch64-elf-
+        echo "CROSS_COMPILE=aarch64-elf-" >> $GITHUB_ENV
 
         echo "=== Toolchain verification ==="
         ls "$GCC10_DIR/bin" | grep gcc || true
-        command -v aarch64-linux-gnu-gcc || echo "aarch64-linux-gnu-gcc not found"
-        aarch64-linux-gnu-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: gcc not executable"
+        command -v aarch64-elf-gcc || echo "aarch64-elf-gcc not found"
+        aarch64-elf-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: gcc not executable"
 
     - name: Configure ZRAM, Swappiness, and Disable COMPAT_VDSO
       working-directory: kernel
@@ -81,19 +82,17 @@ jobs:
         fi
 
         # 2. 删除所有源文件和预生成文件中冗余的本地 yylloc 定义
-        #    保留 dtc-parser.tab.h 中 Bison 生成的 extern 声明
         grep -r -l '^YYLTYPE yylloc;$' scripts/dtc/ 2>/dev/null | xargs -r sed -i '/^YYLTYPE yylloc;$/d'
         
-        # 3. 删除预生成的 dtc-parser.tab.c / .h 中可能存在的重复定义（如果存在）
+        # 3. 兜底清理预生成的 .c / .h
         if [ -f scripts/dtc/dtc-parser.tab.c ]; then
           sed -i '/^YYLTYPE yylloc;$/d' scripts/dtc/dtc-parser.tab.c
         fi
         if [ -f scripts/dtc/dtc-parser.tab.h ]; then
-          # 只删除“定义”（不带 extern 的），保留 extern 声明
           sed -i '/^YYLTYPE yylloc;$/d' scripts/dtc/dtc-parser.tab.h
         fi
 
-        echo "DTC yylloc 补丁已按内核 <5.6 + GCC 10 的规则应用完毕。"
+        echo "DTC yylloc 补丁已应用完毕。"
 
     - name: Configure Kernel
       working-directory: kernel
@@ -105,7 +104,7 @@ jobs:
       working-directory: kernel
       run: |
         make ARCH=arm64 \
-             CROSS_COMPILE=aarch64-linux-gnu- \
+             CROSS_COMPILE=aarch64-elf- \
              REGENERATE_PARSERS=1 \
              -j$(nproc)
 

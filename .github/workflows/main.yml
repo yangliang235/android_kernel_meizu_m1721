@@ -121,6 +121,23 @@ jobs:
         
         echo "相机驱动头文件路径修复完成。"
 
+    - name: Fix Network Trace Header Path
+      working-directory: kernel
+      run: |
+        # 修复 rndis_ipa_trace.h 中 define_trace.h 寻找自身路径失败的问题
+        TRACE_FILE="drivers/net/ethernet/msm/rndis_ipa_trace.h"
+        if [ -f "$TRACE_FILE" ]; then
+          echo "修复 $TRACE_FILE"
+          # 若文件中有 #undef TRACE_INCLUDE_PATH，则在其后插入路径定义
+          if grep -q '#undef TRACE_INCLUDE_PATH' "$TRACE_FILE"; then
+            sed -i '/#undef TRACE_INCLUDE_PATH/a #define TRACE_INCLUDE_PATH drivers/net/ethernet/msm' "$TRACE_FILE"
+          else
+            # 否则直接在 #include <trace/define_trace.h> 前插入
+            sed -i 's|#include <trace/define_trace.h>|#define TRACE_INCLUDE_PATH drivers/net/ethernet/msm\n#include <trace/define_trace.h>|' "$TRACE_FILE"
+          fi
+        fi
+        echo "网络驱动 trace 头文件路径修复完成。"
+
     - name: Configure Kernel
       working-directory: kernel
       run: |

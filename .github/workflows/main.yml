@@ -22,41 +22,31 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libwxgtk3.0-gtk3-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev
 
-    - name: Setup GCC 11 Toolchain (milouk weekly builds)
+    - name: Setup GCC 9.3 Toolchain (LineageOS prebuilt)
       run: |
-        # milouk 维护的 GCC 11 周构建版，目标为 AArch64 ELF (kernel-only)
-        GCC11_DIR="${{ github.workspace }}/toolchain/gcc11"
-        git clone --depth=1 https://github.com/milouk/gcc-prebuilt-elf-toolchains.git "$GCC11_DIR"
+        # 使用 LineageOS 官方维护的 GCC 9.3 工具链
+        GCC9_DIR="${{ github.workspace }}/toolchain/gcc9"
+        git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-gnu-9.3.git "$GCC9_DIR"
 
-        # 仓库内工具链位于 aarch64-milouk-elf 子目录，其 bin 才是实际的 PATH 入口
-        # 先探测实际的可执行文件目录结构
-        echo "=== Probing toolchain directory structure ==="
-        find "$GCC11_DIR" -name "*-gcc" -type f 2>/dev/null | head -5 || true
-
-        # 根据常见结构，将包含 gcc 可执行文件的目录加入 PATH
-        GCC_BIN_DIR=$(find "$GCC11_DIR" -name "*-gcc" -type f -exec dirname {} \; | head -n 1)
-        if [ -z "$GCC_BIN_DIR" ]; then
-          echo "ERROR: Could not locate gcc binary in toolchain."
-          exit 1
-        fi
-        echo "Detected GCC bin directory: $GCC_BIN_DIR"
-
-        echo "$GCC_BIN_DIR" >> $GITHUB_PATH
+        echo "$GCC9_DIR/bin" >> $GITHUB_PATH
         echo "ARCH=arm64" >> $GITHUB_ENV
-        # milouk 工具链前缀为 aarch64-elf-
-        echo "CROSS_COMPILE=aarch64-elf-" >> $GITHUB_ENV
+        # LineageOS 工具链前缀为 aarch64-linux-gnu-
+        echo "CROSS_COMPILE=aarch64-linux-gnu-" >> $GITHUB_ENV
 
         echo "=== Toolchain verification ==="
-        command -v aarch64-elf-gcc || echo "aarch64-elf-gcc not found in PATH"
-        aarch64-elf-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: gcc not executable"
+        ls "$GCC9_DIR/bin" | grep gcc || true
+        command -v aarch64-linux-gnu-gcc || echo "aarch64-linux-gnu-gcc not found in PATH"
+        aarch64-linux-gnu-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: gcc not executable"
 
     - name: Configure ZRAM, Swappiness, and Disable COMPAT_VDSO
       working-directory: kernel
       run: |
         CONFIG_FILE="arch/arm64/configs/m1721_defconfig"
         
+        # 1. 禁用 COMPAT_VDSO（绕开 32 位工具链依赖）
         echo "# CONFIG_COMPAT_VDSO is not set" >> $CONFIG_FILE
 
+        # 2. ZRAM 与 LZO/LZ4 支持
         echo "CONFIG_ZRAM=y" >> $CONFIG_FILE
         echo "CONFIG_ZSMALLOC=y" >> $CONFIG_FILE
         echo "CONFIG_CRYPTO_LZO=y" >> $CONFIG_FILE
@@ -70,6 +60,7 @@ jobs:
         echo 'CONFIG_ZRAM_DEF_COMP="lz4"' >> $CONFIG_FILE
         echo "CONFIG_ZRAM_BACKEND_LZO=y" >> $CONFIG_FILE
 
+        # 3. Swappiness 上限改为 200
         sed -i 's/int one_hundred = 100;/int one_hundred = 200;/g' kernel/sysctl.c
 
         echo "配置修改完成。"
@@ -84,32 +75,29 @@ jobs:
       run: |
         echo "请根据实际 GPU 驱动文件修改最高频率档位为 750000000 (750MHz)"
 
-    - name: Fix DTC yylloc for GCC 11
+    - name: Fix DTC yylloc Compatibility
       working-directory: kernel
       run: |
-        # GCC 11 同样启用 -fno-common，导致 dtc-lexer 和 dtc-parser 中的 yylloc 符号冲突。
-        # 社区验证的修复方式：在 dtc-lexer.lex.c_shipped 中，将 YYLTYPE yylloc; 改为 extern 声明。
+        # 虽然 GCC 9 默认不启用 -fno-common，但为防止环境差异或预生成文件残留问题，仍进行预防性修复。
+        # 核心思路：将冗余的 YYLTYPE yylloc; 定义改为 extern 声明。
+        
+        # 1. 修补预生成的 dtc-lexer.lex.c_shipped
         LEXER_SHIPPED="scripts/dtc/dtc-lexer.lex.c_shipped"
         if [ -f "$LEXER_SHIPPED" ]; then
-          # 将文件中的 "YYLTYPE yylloc;" 替换为 "extern YYLTYPE yylloc;"
-          # 使用 word boundary \b 确保只匹配独立的声明
           sed -i 's/\bYYLTYPE yylloc;/extern YYLTYPE yylloc;/g' "$LEXER_SHIPPED"
-          echo "已修复 $LEXER_SHIPPED 中的 yylloc 声明。"
-        else
-          echo "警告: 未找到 $LEXER_SHIPPED，将依赖其他清理步骤。"
+          echo "已修复 $LEXER_SHIPPED"
         fi
 
-        # 防御性清理：确保没有其他非 extern 的 yylloc 定义残留（除了 parser 中的合法定义）
-        # 仅针对 lexer 相关文件，避免误伤 parser.tab.c 中的定义
-        grep -r -l '^YYLTYPE yylloc;$' scripts/dtc/ 2>/dev/null | grep -v 'dtc-parser.tab.c' | xargs -r sed -i 's/^YYLTYPE yylloc;$/extern YYLTYPE yylloc;/g'
-        
-        # 可选：确保 dtc-parser.y 中有 %locations，让 Bison 生成的 parser.tab.h 包含 extern 声明
+        # 2. 防御性清理：确保没有其他非 extern 的 yylloc 定义残留
+        grep -r -l '^YYLTYPE yylloc;$' scripts/dtc/ 2>/dev/null | xargs -r sed -i 's/^YYLTYPE yylloc;$/extern YYLTYPE yylloc;/g'
+
+        # 3. 确保 dtc-parser.y 中有 %locations，让 Bison 生成的 parser.tab.h 包含 extern 声明
         if [ -f scripts/dtc/dtc-parser.y ] && ! grep -q '^%locations' scripts/dtc/dtc-parser.y; then
           sed -i '/^%{/i %locations' scripts/dtc/dtc-parser.y
           echo "已向 dtc-parser.y 添加 %locations"
         fi
 
-        echo "DTC yylloc 补丁已按 GCC 11 的要求应用完毕。"
+        echo "DTC yylloc 兼容性补丁已应用完毕。"
 
     - name: Configure Kernel
       working-directory: kernel
@@ -121,8 +109,7 @@ jobs:
       working-directory: kernel
       run: |
         make ARCH=arm64 \
-             CROSS_COMPILE=aarch64-elf- \
-             REGENERATE_PARSERS=1 \
+             CROSS_COMPILE=aarch64-linux-gnu- \
              -j$(nproc)
 
     - name: Upload Kernel Image

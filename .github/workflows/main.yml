@@ -9,74 +9,63 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04   # 旧内核（3.18）建议使用 20.04 以获得更好的兼容性
+    runs-on: ubuntu-22.04
 
     steps:
     - name: Checkout Kernel Source
       uses: actions/checkout@v4
       with:
-        path: kernel   # 将内核源码放入 kernel 子目录，与工具链分离
+        path: kernel
 
     - name: Install Dependencies
       run: |
         sudo apt-get update
         sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev libwxgtk3.0-gtk3-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev
 
-    - name: Setup GCC Toolchains (64-bit + 32-bit)
+    - name: Setup GCC 64-bit Toolchain only
       run: |
-        # 1. 克隆 64 位 AArch64 GCC 工具链 (LineageOS 维护的 GCC 4.9 分支，适用于 3.18 内核)
-        #    注意：路径中带有 -4.9 后缀，这是历史命名，实际包含可用的 aarch64 gcc
-        git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git ${{ github.workspace }}/toolchain/gcc64
+        # 只克隆 64 位 AArch64 GCC 4.9 工具链
+        GCC64_DIR="${{ github.workspace }}/toolchain/gcc64"
+        git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git "$GCC64_DIR"
 
-        # 2. 克隆 32 位 ARM GCC 工具链，用于编译 compat vDSO
-        git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git ${{ github.workspace }}/toolchain/gcc32
+        # 将 64 位工具链的 bin 目录加入 PATH
+        echo "$GCC64_DIR/bin" >> $GITHUB_PATH
 
-        # 3. 将两个工具链的 bin 目录加入 PATH，确保 aarch64-linux-android-gcc 和 arm-linux-androideabi-gcc 都能被找到
-        echo "${{ github.workspace }}/toolchain/gcc64/bin" >> $GITHUB_PATH
-        echo "${{ github.workspace }}/toolchain/gcc32/bin" >> $GITHUB_PATH
-
-        # 4. 导出关键环境变量
+        # 设置核心环境变量（不再需要 CROSS_COMPILE_ARM32）
         echo "ARCH=arm64" >> $GITHUB_ENV
         echo "CROSS_COMPILE=aarch64-linux-android-" >> $GITHUB_ENV
-        echo "CROSS_COMPILE_ARM32=arm-linux-androideabi-" >> $GITHUB_ENV
 
-        # 5. 验证工具链是否可用（可选，但强烈建议保留以尽早发现问题）
-        echo "=== Toolchain verification ==="
-        which aarch64-linux-android-gcc
-        which arm-linux-androideabi-gcc
-        aarch64-linux-android-gcc --version | head -n 1
-        arm-linux-androideabi-gcc --version | head -n 1
+        # 验证工具链：列出 bin 目录中实际存在的 gcc 可执行文件名称
+        echo "=== Listing available gcc binaries in toolchain/bin ==="
+        ls -l "$GCC64_DIR/bin" | grep gcc || true
 
-    - name: Configure ZRAM with LZO and LZ4 Support
-      working-directory: kernel   # 所有内核相关操作都在 kernel 子目录中进行
+        # 检查标准名称 aarch64-linux-android-gcc 是否存在
+        echo "=== Checking aarch64-linux-android-gcc ==="
+        which aarch64-linux-android-gcc || echo "WARNING: aarch64-linux-android-gcc not found in PATH!"
+
+    - name: Configure ZRAM, Swappiness, and Disable COMPAT_VDSO
+      working-directory: kernel
       run: |
         CONFIG_FILE="arch/arm64/configs/m1721_defconfig"
         
-        # ZRAM 基础
+        # ----- 1. 禁用 COMPAT_VDSO（关键：绕开 32 位工具链依赖）-----
+        echo "# CONFIG_COMPAT_VDSO is not set" >> $CONFIG_FILE
+
+        # ----- 2. ZRAM 与 LZO/LZ4 支持 -----
         echo "CONFIG_ZRAM=y" >> $CONFIG_FILE
         echo "CONFIG_ZSMALLOC=y" >> $CONFIG_FILE
-
-        # Crypto API 支持
         echo "CONFIG_CRYPTO_LZO=y" >> $CONFIG_FILE
         echo "CONFIG_CRYPTO_LZ4=y" >> $CONFIG_FILE
-        
-        # 压缩/解压库
         echo "CONFIG_LZO_COMPRESS=y" >> $CONFIG_FILE
         echo "CONFIG_LZO_DECOMPRESS=y" >> $CONFIG_FILE
         echo "CONFIG_LZ4_COMPRESS=y" >> $CONFIG_FILE
         echo "CONFIG_LZ4_DECOMPRESS=y" >> $CONFIG_FILE
-
-        # ZRAM 的 LZ4 后端（3.18 内核的关键选项）
         echo "CONFIG_ZRAM_LZ4_COMPRESS=y" >> $CONFIG_FILE
-
-        # 默认压缩算法设为 LZ4
         echo "CONFIG_ZRAM_DEF_COMP_LZ4=y" >> $CONFIG_FILE
         echo 'CONFIG_ZRAM_DEF_COMP="lz4"' >> $CONFIG_FILE
-
-        # 确保 LZO 后端也被编译
         echo "CONFIG_ZRAM_BACKEND_LZO=y" >> $CONFIG_FILE
 
-        echo "ZRAM (LZO/LZ4) 配置已写入 m1721_defconfig"
+        echo "配置已写入 $CONFIG_FILE"
 
     - name: Apply CPU Overclock (2.2GHz)
       working-directory: kernel
@@ -99,13 +88,16 @@ jobs:
       run: |
         make ARCH=arm64 m1721_defconfig
 
+        # 再次确认 COMPAT_VDSO 已被禁用
+        grep COMPAT_VDSO .config || true
+
     - name: Build Kernel
       working-directory: kernel
       run: |
-        # 注意：make 命令中显式传递 CROSS_COMPILE_ARM32，避免环境变量在某些 make 版本下丢失
+        # 显式传递 CC_FOR_BUILD=clang 作为额外保险，避免旧版内核构建系统尝试调用主机 gcc
         make ARCH=arm64 \
              CROSS_COMPILE=aarch64-linux-android- \
-             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+             CC_FOR_BUILD=clang \
              -j$(nproc)
 
     - name: Upload Kernel Image
@@ -118,17 +110,14 @@ jobs:
       run: |
         git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git -b master ak3-template
         cd ak3-template
-        
         cp ../kernel/arch/arm64/boot/Image.gz-dtb .
-        
         sed -i 's/^kernel.string=.*/kernel.string=M1721 Custom OC Kernel by yangliang235/' anykernel.sh
         sed -i 's/^do.devicecheck=.*/do.devicecheck=0/' anykernel.sh
         sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' anykernel.sh
         sed -i 's/^IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/' anykernel.sh
         sed -i 's/^do.modules=.*/do.modules=0/' anykernel.sh
-        
         zip -r9 ../M1721_OC_Kernel_$(date +%Y%m%d).zip * -x .git README.md *placeholder
-        
+
     - name: Upload Flashable Zip
       uses: actions/upload-artifact@v4
       with:

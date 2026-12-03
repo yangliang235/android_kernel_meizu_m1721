@@ -19,6 +19,7 @@ jobs:
 
     - name: Setup Swap to Prevent OOM
       run: |
+        # 10GB Swap 绝对兜底，配合单线程编译彻底杜绝 OOM
         sudo swapoff -a || true
         sudo rm -f /swapfile
         sudo dd if=/dev/zero of=/swapfile bs=1M count=10240
@@ -120,18 +121,18 @@ jobs:
     - name: Fix Network Trace Header
       working-directory: kernel
       run: |
-        # 1. 将 rndis_ipa_trace.h 复制到标准 trace 头文件目录
+        # 将 rndis_ipa_trace.h 复制到标准 trace 头文件目录
         mkdir -p include/trace/events
         cp drivers/net/ethernet/msm/rndis_ipa_trace.h include/trace/events/
         
-        # 2. 修改原始 rndis_ipa.c 中的包含语句，改为标准路径
+        # 修改原始 rndis_ipa.c 中的包含语句，改为标准路径
         sed -i 's|#include "rndis_ipa_trace.h"|#include <trace/events/rndis_ipa_trace.h>|' drivers/net/ethernet/msm/rndis_ipa.c
         
-        # 3. 确保新复制的头文件里没有错误的 TRACE_INCLUDE_PATH 定义（现在它已在正确位置）
+        # 清理新复制头文件中的 TRACE_INCLUDE_PATH 定义
         sed -i '/^#define TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
         sed -i '/^#undef TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
 
-        echo "网络驱动 trace 头文件已移至标准位置并修正包含路径。"
+        echo "网络驱动 trace 头文件修复完成。"
 
     - name: Configure Kernel
       working-directory: kernel
@@ -142,6 +143,7 @@ jobs:
     - name: Build Kernel
       working-directory: kernel
       run: |
+        # 单线程编译，彻底杜绝 OOM
         make ARCH=arm64 \
              CROSS_COMPILE=aarch64-buildroot-linux-gnu- \
              REGENERATE_PARSERS=1 \

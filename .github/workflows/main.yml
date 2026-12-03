@@ -9,7 +9,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-20.04   # 旧内核（3.18）建议使用 20.04 以获得更好的兼容性
+    runs-on: ubuntu-22.04   # 旧内核（3.18）建议使用 20.04 以获得更好的兼容性
 
     steps:
     - name: Checkout Kernel Source

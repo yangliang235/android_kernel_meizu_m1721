@@ -1,4 +1,4 @@
-nname: Build Meizu M1721 Custom Kernel
+name: Build Meizu M1721 Custom Kernel
 
 on:
   push:

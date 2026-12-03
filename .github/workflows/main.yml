@@ -117,18 +117,21 @@ jobs:
         
         echo "相机驱动头文件路径修复完成。"
 
-    - name: Fix Network Trace Header Path
+    - name: Fix Network Trace Header
       working-directory: kernel
       run: |
-        TRACE_FILE="drivers/net/ethernet/msm/rndis_ipa_trace.h"
-        if [ -f "$TRACE_FILE" ]; then
-          echo "修复 $TRACE_FILE"
-          # 直接删除自定义的 TRACE_INCLUDE_PATH，让 define_trace.h 使用默认的当前目录
-          sed -i '/^#define TRACE_INCLUDE_PATH/d' "$TRACE_FILE"
-          # 如果仍有 TRACE_INCLUDE_PATH 的 undef，也一并删掉（通常不需要，但以防万一）
-          sed -i '/^#undef TRACE_INCLUDE_PATH/d' "$TRACE_FILE"
-        fi
-        echo "网络驱动 trace 头文件路径修复完成。"
+        # 1. 将 rndis_ipa_trace.h 复制到标准 trace 头文件目录
+        mkdir -p include/trace/events
+        cp drivers/net/ethernet/msm/rndis_ipa_trace.h include/trace/events/
+        
+        # 2. 修改原始 rndis_ipa.c 中的包含语句，改为标准路径
+        sed -i 's|#include "rndis_ipa_trace.h"|#include <trace/events/rndis_ipa_trace.h>|' drivers/net/ethernet/msm/rndis_ipa.c
+        
+        # 3. 确保新复制的头文件里没有错误的 TRACE_INCLUDE_PATH 定义（现在它已在正确位置）
+        sed -i '/^#define TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
+        sed -i '/^#undef TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
+
+        echo "网络驱动 trace 头文件已移至标准位置并修正包含路径。"
 
     - name: Configure Kernel
       working-directory: kernel

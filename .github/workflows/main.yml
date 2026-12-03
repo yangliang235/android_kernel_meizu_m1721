@@ -19,10 +19,10 @@ jobs:
 
     - name: Setup Swap to Prevent OOM
       run: |
-        # 将 Swap 增加到 8GB，应对后期链接时的内存峰值
+        # 将 Swap 进一步增加到 10GB，绝对兜底
         sudo swapoff -a || true
         sudo rm -f /swapfile
-        sudo dd if=/dev/zero of=/swapfile bs=1M count=8192
+        sudo dd if=/dev/zero of=/swapfile bs=1M count=10240
         sudo chmod 600 /swapfile
         sudo mkswap /swapfile
         sudo swapon /swapfile
@@ -55,8 +55,6 @@ jobs:
         CONFIG_FILE="arch/arm64/configs/m1721_defconfig"
         
         echo "# CONFIG_COMPAT_VDSO is not set" >> $CONFIG_FILE
-        
-        # 关键：关闭调试信息，极大降低内存消耗和链接压力
         echo "# CONFIG_DEBUG_INFO is not set" >> $CONFIG_FILE
 
         echo "CONFIG_ZRAM=y" >> $CONFIG_FILE
@@ -126,11 +124,11 @@ jobs:
     - name: Build Kernel
       working-directory: kernel
       run: |
-        # 使用 -j2，配合 8GB Swap 和关闭 DEBUG_INFO，应该能稳住
+        # 终极防御：使用 -j1 强制单线程编译，彻底杜绝并发导致的 OOM
         make ARCH=arm64 \
              CROSS_COMPILE=aarch64-buildroot-linux-gnu- \
              REGENERATE_PARSERS=1 \
-             -j2
+             -j1
 
     - name: Upload Kernel Image
       uses: actions/upload-artifact@v4

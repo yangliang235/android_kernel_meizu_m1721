@@ -91,7 +91,7 @@ jobs:
         name: kernel-Image
         path: arch/arm64/boot/Image.gz-dtb
 
-            - name: Package Flashable Zip with AnyKernel3
+        name: Package Flashable Zip with AnyKernel3
       run: |
         # 1. 克隆 AnyKernel3 模板
         git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git -b master ak3-template

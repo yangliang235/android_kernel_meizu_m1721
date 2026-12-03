@@ -19,12 +19,17 @@ jobs:
 
     - name: Setup Swap to Prevent OOM
       run: |
-        # GitHub Actions 默认内存约为 7GB，编译 3.18 老内核时多线程极易 OOM
-        # 临时增加 4GB Swap，让编译过程更平稳
-        sudo fallocate -l 4G /swapfile
+        # 先尝试关闭可能存在的 swap，并清理旧文件
+        sudo swapoff -a || true
+        sudo rm -f /swapfile
+
+        # 使用 dd 创建 4GB 文件，比 fallocate 兼容性更好
+        sudo dd if=/dev/zero of=/swapfile bs=1M count=4096
         sudo chmod 600 /swapfile
         sudo mkswap /swapfile
         sudo swapon /swapfile
+
+        # 打印内存信息确认 swap 已挂载
         free -h
 
     - name: Install Dependencies
@@ -115,7 +120,7 @@ jobs:
     - name: Build Kernel
       working-directory: kernel
       run: |
-        # 开启 ccache 加速（可选），使用 -j2 限制并发防止内存爆炸（Swap 已兜底，但降低一点并发更稳）
+        # 使用 -j2 限制并发，配合 Swap 防止内存不足
         make ARCH=arm64 \
              CROSS_COMPILE=aarch64-buildroot-linux-gnu- \
              REGENERATE_PARSERS=1 \

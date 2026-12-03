@@ -31,16 +31,9 @@ jobs:
         echo "ARCH=arm64" >> $GITHUB_ENV
         echo "CROSS_COMPILE=aarch64-linux-android-" >> $GITHUB_ENV
 
-        # 调试信息：列出 bin 目录内容，确认实际可执行文件名称
-        echo "=== Listing toolchain/bin contents ==="
-        ls -l "$GCC64_DIR/bin" | head -20
-
-        # 使用 command -v 进行验证，避免因找不到命令而中断步骤
         echo "=== Toolchain verification ==="
-        command -v aarch64-linux-android-gcc || echo "aarch64-linux-android-gcc not found, trying aarch64-linux-gnu-gcc"
-        command -v aarch64-linux-gnu-gcc || echo "aarch64-linux-gnu-gcc not found either"
-        # 如果找到，打印版本；否则输出警告
-        aarch64-linux-android-gcc --version 2>/dev/null | head -n 1 || aarch64-linux-gnu-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: No working gcc found in toolchain bin"
+        command -v aarch64-linux-android-gcc || echo "aarch64-linux-android-gcc not found"
+        aarch64-linux-android-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: No working gcc found in toolchain bin"
 
     - name: Configure ZRAM, Swappiness, and Disable COMPAT_VDSO
       working-directory: kernel
@@ -79,9 +72,11 @@ jobs:
     - name: Fix DTC yylloc Linker Error
       working-directory: kernel
       run: |
-        sed -i '/^YYLTYPE yylloc;/d' scripts/dtc/dtc-lexer.l
-        sed -i '/^YYLTYPE yylloc;/d' scripts/dtc/dtc-lexer.lex.c_shipped
-        echo "DTC yylloc 声明冲突补丁已应用"
+        # 采用上游社区的最终修复方案：完全删除重复的非 extern 声明
+        # 利用 grep 递归查找所有包含 "YYLTYPE yylloc;" 的文件，并删除该行
+        # -Z 处理文件名中的特殊字符，-r 递归，-l 仅输出文件名，-E 使用扩展正则
+        grep -Z -l -r -E '^YYLTYPE yylloc;$' . | xargs -0 -r sed -i '/^YYLTYPE yylloc;$/d'
+        echo "DTC yylloc 重复声明已通过 grep+sed 彻底清理。"
 
     - name: Configure Kernel
       working-directory: kernel

@@ -111,6 +111,19 @@ jobs:
 
         echo "DTC yylloc 兼容性补丁已应用完毕。"
 
+    - name: Fix Camera ISP Header Path
+      working-directory: kernel
+      run: |
+        # GCC 9 环境下，msm_cam.h 直接包含 "msm_isp.h" 会导致找不到头文件
+        # 解决方案：在 msm_isp_util.c 顶部提前包含 msm_isp.h
+        ISP_UTIL="drivers/media/platform/msm/camera_v2/isp/msm_isp_util.c"
+        if [ -f "$ISP_UTIL" ]; then
+            sed -i '1i #include "msm_isp.h"' "$ISP_UTIL"
+            echo "已修复 $ISP_UTIL 的头文件包含顺序。"
+        else
+            echo "WARNING: $ISP_UTIL not found, check path."
+        fi
+
     - name: Configure Kernel
       working-directory: kernel
       run: |

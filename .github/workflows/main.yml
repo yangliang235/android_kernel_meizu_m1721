@@ -22,18 +22,20 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libwxgtk3.0-gtk3-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev
 
-    - name: Setup GCC 64-bit Toolchain only
+    - name: Setup GCC 10 Toolchain
       run: |
-        GCC64_DIR="${{ github.workspace }}/toolchain/gcc64"
-        git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git "$GCC64_DIR"
+        # 使用社区维护的 GCC 10.1 工具链，专为老内核编译设计
+        GCC10_DIR="${{ github.workspace }}/toolchain/gcc10"
+        git clone --depth=1 https://github.com/kprkpr/android_prebuilts_gcc_linux-x86_aarch64_gcc-10.1-nolibc.git "$GCC10_DIR"
 
-        echo "$GCC64_DIR/bin" >> $GITHUB_PATH
+        echo "$GCC10_DIR/bin" >> $GITHUB_PATH
         echo "ARCH=arm64" >> $GITHUB_ENV
-        echo "CROSS_COMPILE=aarch64-linux-android-" >> $GITHUB_ENV
+        # 注意：此工具链的前缀是 aarch64-linux-android-10.1-
+        echo "CROSS_COMPILE=aarch64-linux-android-10.1-" >> $GITHUB_ENV
 
         echo "=== Toolchain verification ==="
-        command -v aarch64-linux-android-gcc || echo "aarch64-linux-android-gcc not found"
-        aarch64-linux-android-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: No working gcc found in toolchain bin"
+        command -v aarch64-linux-android-10.1-gcc || echo "aarch64-linux-android-10.1-gcc not found"
+        aarch64-linux-android-10.1-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: No working gcc found"
 
     - name: Configure ZRAM, Swappiness, and Disable COMPAT_VDSO
       working-directory: kernel
@@ -69,14 +71,33 @@ jobs:
       run: |
         echo "请根据实际 GPU 驱动文件修改最高频率档位为 750000000 (750MHz)"
 
-    - name: Fix DTC yylloc Linker Error
+    - name: Fix DTC yylloc Error for GCC 10
       working-directory: kernel
       run: |
-        # 采用上游社区的最终修复方案：完全删除重复的非 extern 声明
-        # 利用 grep 递归查找所有包含 "YYLTYPE yylloc;" 的文件，并删除该行
-        # -Z 处理文件名中的特殊字符，-r 递归，-l 仅输出文件名，-E 使用扩展正则
-        grep -Z -l -r -E '^YYLTYPE yylloc;$' . | xargs -0 -r sed -i '/^YYLTYPE yylloc;$/d'
-        echo "DTC yylloc 重复声明已通过 grep+sed 彻底清理。"
+        # GCC 10 默认启用 -fno-common，导致 dtc-lexer 和 dtc-parser 中的 yylloc 符号冲突。
+        # 根本原因在于新版 Flex 生成的代码中包含了冗余的 YYLTYPE yylloc; 定义。
+        # 标准修复方案是将其改为 extern 声明，或直接移除冗余定义。
+        # 参考社区补丁：https://gitlab.com/kalilinux/nethunter/build-scripts/kali-nethunter-kernel-builder/-/merge_requests/34.patch
+
+        # 1. 处理 dtc-lexer.l 文件
+        if [ -f scripts/dtc/dtc-lexer.l ]; then
+          # 移除冗余的本地定义
+          sed -i '/^YYLTYPE yylloc;$/d' scripts/dtc/dtc-lexer.l
+          # 在文件开头附近（#include "dtc-parser.tab.h" 之后）添加 extern 声明，确保后续代码能正确引用
+          sed -i '/#include "dtc-parser.tab.h"/a extern YYLTYPE yylloc;' scripts/dtc/dtc-lexer.l
+          echo "已修复 scripts/dtc/dtc-lexer.l"
+        fi
+
+        # 2. 处理预生成的 dtc-lexer.lex.c_shipped 文件（编译时实际使用的文件）
+        if [ -f scripts/dtc/dtc-lexer.lex.c_shipped ]; then
+          sed -i '/^YYLTYPE yylloc;$/d' scripts/dtc/dtc-lexer.lex.c_shipped
+          sed -i '/#include "dtc-parser.tab.h"/a extern YYLTYPE yylloc;' scripts/dtc/dtc-lexer.lex.c_shipped
+          echo "已修复 scripts/dtc/dtc-lexer.lex.c_shipped"
+        fi
+
+        # 3. 防御性清理：确保没有其他地方残留定义
+        grep -r -l '^YYLTYPE yylloc;$' scripts/dtc/ 2>/dev/null | xargs -r sed -i '/^YYLTYPE yylloc;$/d'
+        echo "DTC yylloc 声明已按 GCC 10 要求修复完毕。"
 
     - name: Configure Kernel
       working-directory: kernel
@@ -88,7 +109,7 @@ jobs:
       working-directory: kernel
       run: |
         make ARCH=arm64 \
-             CROSS_COMPILE=aarch64-linux-android- \
+             CROSS_COMPILE=aarch64-linux-android-10.1- \
              -j$(nproc)
 
     - name: Upload Kernel Image

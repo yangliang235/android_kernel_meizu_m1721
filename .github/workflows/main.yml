@@ -141,11 +141,11 @@ jobs:
     - name: Fix USB Gadget Header Paths
       working-directory: kernel
       run: |
-        # android.c 包含了 f_midi.c，导致搜索路径基准变为 drivers/usb/gadget/
-        # 将 u_f.h 复制到上一级目录以解决找不到头文件的问题
-        if [ -f "drivers/usb/gadget/function/u_f.h" ]; then
-          cp drivers/usb/gadget/function/u_f.h drivers/usb/gadget/
-          echo "已复制 u_f.h 到 drivers/usb/gadget/"
+        # 修复 f_midi.c 中包含 u_f.h 的路径问题
+        MIDI_C="drivers/usb/gadget/function/f_midi.c"
+        if [ -f "$MIDI_C" ]; then
+          sed -i 's|#include "u_f.h"|#include "../u_f.h"|g' "$MIDI_C"
+          echo "已修复 $MIDI_C 中的 u_f.h 包含路径。"
         fi
 
     - name: Configure Kernel

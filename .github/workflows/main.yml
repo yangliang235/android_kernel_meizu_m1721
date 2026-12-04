@@ -141,20 +141,11 @@ jobs:
     - name: Fix USB Gadget Header Paths
       working-directory: kernel
       run: |
-        # 修复 f_midi.c 中包含 u_f.h 的路径问题
-        MIDI_C="drivers/usb/gadget/function/f_midi.c"
-        if [ -f "$MIDI_C" ]; then
-          sed -i 's|#include "u_f.h"|#include "../u_f.h"|g' "$MIDI_C"
-          echo "已修复 $MIDI_C 中的 u_f.h 包含路径。"
-        fi
-
-        # 修复 f_mtp.c 包含 configfs.h 找不到的问题
-        # 将其改为标准的内核头文件引用方式
-        MTP_C="drivers/usb/gadget/function/f_mtp.c"
-        if [ -f "$MTP_C" ]; then
-          sed -i 's|#include "configfs.h"|#include <linux/configfs.h>|g' "$MTP_C"
-          echo "已修复 $MTP_C 中的 configfs.h 包含路径。"
-        fi
+        # 批量修复 drivers/usb/gadget/function/ 下所有 .c 文件中的相对路径引用
+        # 1. 将所有 #include "configfs.h" 替换为标准内核头文件引用
+        # 2. 将所有 #include "u_f.h" 替换为相对父目录的引用
+        find drivers/usb/gadget/function/ -name "*.c" -exec sed -i -e 's|#include "configfs.h"|#include <linux/configfs.h>|g' -e 's|#include "u_f.h"|#include "../u_f.h"|g' {} \;
+        echo "USB Gadget function 目录下的头文件路径已批量修复。"
 
     - name: Configure Kernel
       working-directory: kernel

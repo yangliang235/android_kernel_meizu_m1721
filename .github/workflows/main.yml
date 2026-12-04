@@ -148,6 +148,14 @@ jobs:
           echo "已修复 $MIDI_C 中的 u_f.h 包含路径。"
         fi
 
+        # 修复 f_mtp.c 包含 configfs.h 找不到的问题
+        # 将其改为标准的内核头文件引用方式
+        MTP_C="drivers/usb/gadget/function/f_mtp.c"
+        if [ -f "$MTP_C" ]; then
+          sed -i 's|#include "configfs.h"|#include <linux/configfs.h>|g' "$MTP_C"
+          echo "已修复 $MTP_C 中的 configfs.h 包含路径。"
+        fi
+
     - name: Configure Kernel
       working-directory: kernel
       run: |

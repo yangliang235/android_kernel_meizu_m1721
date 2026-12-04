@@ -73,15 +73,15 @@ jobs:
 
         echo "配置修改完成。"
 
-    - name: Apply CPU Overclock (2.2GHz)
+    - name: Apply CPU Overclock (2.208GHz)
       working-directory: kernel
       run: |
-        echo "请根据实际 DTS 文件修改 CPU 最高频率节点为 2208000000 (2.2GHz)"
+        echo "请根据实际 DTS 文件修改 CPU 最高频率节点为 2208000000 (2.208GHz)"
 
-    - name: Apply GPU Overclock (750MHz)
+    - name: Apply GPU Overclock (650MHz)
       working-directory: kernel
       run: |
-        echo "请根据实际 GPU 驱动文件修改最高频率档位为 750000000 (750MHz)"
+        echo "请根据实际 GPU 驱动文件修改最高频率档位为 650000000 (650MHz)"
 
     - name: Fix DTC yylloc for GCC 9 / Android 3.18
       working-directory: kernel

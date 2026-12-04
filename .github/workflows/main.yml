@@ -120,10 +120,8 @@ jobs:
     - name: Fix Network & IPA Trace Headers
       working-directory: kernel
       run: |
-        # 统一将捣乱的 trace 头文件复制到标准位置，并修改源码中的包含路径
-        
-        # 1. 修复 rndis_ipa_trace.h
         mkdir -p include/trace/events
+        
         if [ -f "drivers/net/ethernet/msm/rndis_ipa_trace.h" ]; then
           cp drivers/net/ethernet/msm/rndis_ipa_trace.h include/trace/events/
           sed -i 's|#include "rndis_ipa_trace.h"|#include <trace/events/rndis_ipa_trace.h>|' drivers/net/ethernet/msm/rndis_ipa.c
@@ -131,7 +129,6 @@ jobs:
           sed -i '/^#undef TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
         fi
 
-        # 2. 修复 ipa_trace.h
         if [ -f "drivers/platform/msm/ipa/ipa_v2/ipa_trace.h" ]; then
           cp drivers/platform/msm/ipa/ipa_v2/ipa_trace.h include/trace/events/
           sed -i 's|#include "ipa_trace.h"|#include <trace/events/ipa_trace.h>|' drivers/platform/msm/ipa/ipa_v2/ipa.c
@@ -140,6 +137,16 @@ jobs:
         fi
 
         echo "网络与IPA驱动 trace 头文件修复完成。"
+
+    - name: Fix USB Gadget Header Paths
+      working-directory: kernel
+      run: |
+        # android.c 包含了 f_midi.c，导致搜索路径基准变为 drivers/usb/gadget/
+        # 将 u_f.h 复制到上一级目录以解决找不到头文件的问题
+        if [ -f "drivers/usb/gadget/function/u_f.h" ]; then
+          cp drivers/usb/gadget/function/u_f.h drivers/usb/gadget/
+          echo "已复制 u_f.h 到 drivers/usb/gadget/"
+        fi
 
     - name: Configure Kernel
       working-directory: kernel
@@ -150,9 +157,11 @@ jobs:
     - name: Build Kernel
       working-directory: kernel
       run: |
+        # 添加 KCFLAGS 抑制烦人的警告，让输出更干净，便于发现真正的错误
         make ARCH=arm64 \
              CROSS_COMPILE=aarch64-buildroot-linux-gnu- \
              REGENERATE_PARSERS=1 \
+             KCFLAGS="-Wno-misleading-indentation -Wno-maybe-uninitialized" \
              -j1
 
     - name: Upload Kernel Image

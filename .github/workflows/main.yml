@@ -142,14 +142,21 @@ jobs:
       working-directory: kernel
       run: |
         # 批量修复 drivers/usb/gadget/function/ 下所有 .c 文件中的相对路径引用
-        # 1. configfs.h -> 标准内核头文件
-        # 2. u_f.h -> 父目录相对路径
-        # 3. debug.h -> 父目录相对路径
         find drivers/usb/gadget/function/ -name "*.c" -exec sed -i \
           -e 's|#include "configfs.h"|#include <linux/configfs.h>|g' \
           -e 's|#include "u_f.h"|#include "../u_f.h"|g' \
           -e 's|#include "debug.h"|#include "../debug.h"|g' {} \;
         echo "USB Gadget function 目录下的头文件路径已批量修复。"
+
+    - name: Fix MSM DBA Header Path
+      working-directory: kernel
+      run: |
+        # 修复 msm_dba.c 中包含 msm_dba_internal.h 的尖括号问题
+        DBA_C="drivers/video/msm/msm_dba/msm_dba.c"
+        if [ -f "$DBA_C" ]; then
+          sed -i 's|#include <msm_dba_internal.h>|#include "msm_dba_internal.h"|g' "$DBA_C"
+          echo "已修复 $DBA_C 中的 msm_dba_internal.h 包含路径。"
+        fi
 
     - name: Configure Kernel
       working-directory: kernel

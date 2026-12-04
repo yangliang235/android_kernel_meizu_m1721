@@ -1,0 +1,175 @@
+name: Build Meizu M1721 Custom Kernel
+
+on:
+  push:
+    branches: [ lineage-18.1 ]
+  pull_request:
+    branches: [ lineage-18.1 ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+    - name: Checkout Kernel Source
+      uses: actions/checkout@v4
+      with:
+        path: kernel
+
+    - name: Setup Swap to Prevent OOM
+      run: |
+        sudo swapoff -a || true
+        sudo rm -f /swapfile
+        sudo dd if=/dev/zero of=/swapfile bs=1M count=10240
+        sudo chmod 600 /swapfile
+        sudo mkswap /swapfile
+        sudo swapon /swapfile
+        free -h
+    - name: Install Dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libwxgtk3.0-gtk3-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev
+    - name: Setup GCC 9.3 Toolchain (LineageOS prebuilt)
+      run: |
+        GCC9_DIR="${{ github.workspace }}/toolchain/gcc9"
+        git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-gnu-9.3.git "$GCC9_DIR"
+        echo "=== Available gcc binaries in toolchain bin ==="
+        ls "$GCC9_DIR/bin" | grep gcc || { echo "ERROR: No gcc binary found"; exit 1; }
+        echo "$GCC9_DIR/bin" >> $GITHUB_PATH
+        echo "ARCH=arm64" >> $GITHUB_ENV
+        echo "CROSS_COMPILE=aarch64-buildroot-linux-gnu-" >> $GITHUB_ENV
+        echo "=== Toolchain verification ==="
+        command -v aarch64-buildroot-linux-gnu-gcc || echo "aarch64-buildroot-linux-gnu-gcc not found"
+        aarch64-buildroot-linux-gnu-gcc --version 2>/dev/null | head -n 1 || echo "WARNING: gcc not executable"
+    - name: Configure ZRAM, Swappiness, and Disable DEBUG_INFO
+      working-directory: kernel
+      run: |
+        CONFIG_FILE="arch/arm64/configs/m1721_defconfig"
+        
+        echo "# CONFIG_COMPAT_VDSO is not set" >> $CONFIG_FILE
+        echo "# CONFIG_DEBUG_INFO is not set" >> $CONFIG_FILE
+        echo "CONFIG_ZRAM=y" >> $CONFIG_FILE
+        echo "CONFIG_ZSMALLOC=y" >> $CONFIG_FILE
+        echo "CONFIG_CRYPTO_LZO=y" >> $CONFIG_FILE
+        echo "CONFIG_CRYPTO_LZ4=y" >> $CONFIG_FILE
+        echo "CONFIG_LZO_COMPRESS=y" >> $CONFIG_FILE
+        echo "CONFIG_LZO_DECOMPRESS=y" >> $CONFIG_FILE
+        echo "CONFIG_LZ4_COMPRESS=y" >> $CONFIG_FILE
+        echo "CONFIG_LZ4_DECOMPRESS=y" >> $CONFIG_FILE
+        echo "CONFIG_ZRAM_LZ4_COMPRESS=y" >> $CONFIG_FILE
+        echo "CONFIG_ZRAM_DEF_COMP_LZ4=y" >> $CONFIG_FILE
+        echo 'CONFIG_ZRAM_DEF_COMP="lz4"' >> $CONFIG_FILE
+        echo "CONFIG_ZRAM_BACKEND_LZO=y" >> $CONFIG_FILE
+        sed -i 's/int one_hundred = 100;/int one_hundred = 200;/g' kernel/sysctl.c
+        echo "配置修改完成。"
+    - name: Apply CPU Overclock (2.208GHz)
+      working-directory: kernel
+      run: |
+        echo "请根据实际 DTS 文件修改 CPU 最高频率节点为 2208000000 (2.208GHz)"
+    - name: Apply GPU Overclock (750MHz)
+      working-directory: kernel
+      run: |
+        echo "请根据实际 GPU 驱动文件修改最高频率档位为 750000000 (750MHz)"
+    - name: Fix DTC yylloc for GCC 9 / Android 3.18
+      working-directory: kernel
+      run: |
+        PARSER_Y="scripts/dtc/dtc-parser.y"
+        if [ -f "$PARSER_Y" ]; then
+          if ! grep -q '^%locations' "$PARSER_Y"; then
+            sed -i '/^%{/i %locations' "$PARSER_Y"
+          fi
+        fi
+        for f in scripts/dtc/dtc-lexer.l scripts/dtc/dtc-lexer.lex.c_shipped; do
+          if [ -f "$f" ]; then
+            sed -i 's/^YYLTYPE yylloc;$/extern YYLTYPE yylloc;/' "$f"
+          fi
+        done
+        
+        grep -r -l '^YYLTYPE yylloc;$' scripts/dtc/ 2>/dev/null | grep -v 'dtc-parser.tab.c' | xargs -r sed -i 's/^YYLTYPE yylloc;$/extern YYLTYPE yylloc;/g'
+    - name: Fix Camera Header Paths
+      working-directory: kernel
+      run: |
+        CAM_H="include/trace/events/msm_cam.h"
+        if [ -f "$CAM_H" ]; then
+          sed -i 's|#include "msm_isp.h"|#include "../../../drivers/media/platform/msm/camera_v2/isp/msm_isp.h"|g' "$CAM_H"
+        fi
+        SENSOR_H="drivers/media/platform/msm/camera_v2/sensor/msm_sensor.h"
+        if [ -f "$SENSOR_H" ]; then
+          sed -i 's|#include "msm_camera_i2c.h"|#include "io/msm_camera_i2c.h"|g' "$SENSOR_H"
+          sed -i 's|#include "msm_camera_dt_util.h"|#include "io/msm_camera_dt_util.h"|g' "$SENSOR_H"
+        fi
+        
+        echo "相机驱动头文件路径修复完成。"
+    - name: Fix Network & IPA Trace Headers
+      working-directory: kernel
+      run: |
+        mkdir -p include/trace/events
+        
+        if [ -f "drivers/net/ethernet/msm/rndis_ipa_trace.h" ]; then
+          cp drivers/net/ethernet/msm/rndis_ipa_trace.h include/trace/events/
+          sed -i 's|#include "rndis_ipa_trace.h"|#include <trace/events/rndis_ipa_trace.h>|' drivers/net/ethernet/msm/rndis_ipa.c
+          sed -i '/^#define TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
+          sed -i '/^#undef TRACE_INCLUDE_PATH/d' include/trace/events/rndis_ipa_trace.h
+        fi
+        if [ -f "drivers/platform/msm/ipa/ipa_v2/ipa_trace.h" ]; then
+          cp drivers/platform/msm/ipa/ipa_v2/ipa_trace.h include/trace/events/
+          sed -i 's|#include "ipa_trace.h"|#include <trace/events/ipa_trace.h>|' drivers/platform/msm/ipa/ipa_v2/ipa.c
+          sed -i '/^#define TRACE_INCLUDE_PATH/d' include/trace/events/ipa_trace.h
+          sed -i '/^#undef TRACE_INCLUDE_PATH/d' include/trace/events/ipa_trace.h
+        fi
+        echo "网络与IPA驱动 trace 头文件修复完成。"
+    - name: Fix USB Gadget Header Paths
+      working-directory: kernel
+      run: |
+        # 批量修复 drivers/usb/gadget/function/ 下所有 .c 文件中的相对路径引用
+        find drivers/usb/gadget/function/ -name "*.c" -exec sed -i \
+          -e 's|#include "configfs.h"|#include <linux/configfs.h>|g' \
+          -e 's|#include "u_f.h"|#include "../u_f.h"|g' \
+          -e 's|#include "debug.h"|#include "../debug.h"|g' {} \;
+        echo "USB Gadget function 目录下的头文件路径已批量修复。"
+    - name: Fix MSM DBA Header Path
+      working-directory: kernel
+      run: |
+        # 修复 msm_dba.c 中包含 msm_dba_internal.h 的尖括号问题
+        DBA_C="drivers/video/msm/msm_dba/msm_dba.c"
+        if [ -f "$DBA_C" ]; then
+          sed -i 's|#include <msm_dba_internal.h>|#include "msm_dba_internal.h"|g' "$DBA_C"
+          echo "已修复 $DBA_C 中的 msm_dba_internal.h 包含路径。"
+        fi
+    - name: Configure Kernel
+      working-directory: kernel
+      run: |
+        make ARCH=arm64 m1721_defconfig
+        grep COMPAT_VDSO .config || true
+    - name: Build Kernel
+      working-directory: kernel
+      run: |
+        # 添加 KCFLAGS 抑制烦人的警告，让输出更干净，便于发现真正的错误
+        make ARCH=arm64 \
+             CROSS_COMPILE=aarch64-buildroot-linux-gnu- \
+             REGENERATE_PARSERS=1 \
+             KCFLAGS="-Wno-misleading-indentation -Wno-maybe-uninitialized" \
+             -j1
+    - name: Upload Kernel Image
+      uses: actions/upload-artifact@v4
+      with:
+        name: kernel-Image
+        path: kernel/arch/arm64/boot/Image.gz-dtb
+
+    - name: Package Flashable Zip with AnyKernel3
+      run: |
+        git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git -b master ak3-template
+        cd ak3-template
+        cp ../kernel/arch/arm64/boot/Image.gz-dtb .
+        sed -i 's/^kernel.string=.*/kernel.string=M1721 Custom OC Kernel by yangliang235/' anykernel.sh
+        sed -i 's/^do.devicecheck=.*/do.devicecheck=0/' anykernel.sh
+        sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' anykernel.sh
+        sed -i 's/^IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/' anykernel.sh
+        sed -i 's/^do.modules=.*/do.modules=0/' anykernel.sh
+        zip -r9 ../M1721_OC_Kernel_$(date +%Y%m%d).zip * -x .git README.md *placeholder
+    - name: Upload Flashable Zip
+      uses: actions/upload-artifact@v4
+      with:
+        name: M1721-Flashable-Zip
+        path: M1721_OC_Kernel_*.zip

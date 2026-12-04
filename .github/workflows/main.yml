@@ -142,9 +142,13 @@ jobs:
       working-directory: kernel
       run: |
         # 批量修复 drivers/usb/gadget/function/ 下所有 .c 文件中的相对路径引用
-        # 1. 将所有 #include "configfs.h" 替换为标准内核头文件引用
-        # 2. 将所有 #include "u_f.h" 替换为相对父目录的引用
-        find drivers/usb/gadget/function/ -name "*.c" -exec sed -i -e 's|#include "configfs.h"|#include <linux/configfs.h>|g' -e 's|#include "u_f.h"|#include "../u_f.h"|g' {} \;
+        # 1. configfs.h -> 标准内核头文件
+        # 2. u_f.h -> 父目录相对路径
+        # 3. debug.h -> 父目录相对路径
+        find drivers/usb/gadget/function/ -name "*.c" -exec sed -i \
+          -e 's|#include "configfs.h"|#include <linux/configfs.h>|g' \
+          -e 's|#include "u_f.h"|#include "../u_f.h"|g' \
+          -e 's|#include "debug.h"|#include "../debug.h"|g' {} \;
         echo "USB Gadget function 目录下的头文件路径已批量修复。"
 
     - name: Configure Kernel

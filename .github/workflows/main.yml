@@ -78,10 +78,10 @@ jobs:
       run: |
         echo "请根据实际 DTS 文件修改 CPU 最高频率节点为 2208000000 (2.208GHz)"
 
-    - name: Apply GPU Overclock (650MHz)
+    - name: Apply GPU Overclock (750MHz)
       working-directory: kernel
       run: |
-        echo "请根据实际 GPU 驱动文件修改最高频率档位为 650000000 (650MHz)"
+        echo "请根据实际 GPU 驱动文件修改最高频率档位为 750000000 (750MHz)"
 
     - name: Fix DTC yylloc for GCC 9 / Android 3.18
       working-directory: kernel
